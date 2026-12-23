@@ -3,7 +3,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createSourceClient, sourceProblem } from './source-client.mjs';
 
 const dataPath = new URL('../public/data/rankings.json', import.meta.url);
-const currentYear = new Date().getFullYear();
+// The Friday morning schedule is still Thursday in UTC, including at New Year.
+const calendar = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Australia/Brisbane' });
+export function brisbaneDate(timestamp) {
+  return calendar.format(new Date(timestamp));
+}
+const currentYear = Number(brisbaneDate(Date.now()).slice(0, 4));
 const historyStartYear = 2000;
 const e1000StartYear = 2010;
 const e1000SourceUrl = 'https://e1000.msarc.org.au/results/results.php';
@@ -386,14 +391,14 @@ export async function updateRankings({
 
       const entries = await readCurrentRankings(client, swimmer);
       const hadCurrentRankings = existing.snapshots.some((snapshot) => snapshot.swimmerId === swimmer.id
-        && snapshot.checkedAt.startsWith(String(currentYear)) && snapshot.entries.length > 0);
+        && brisbaneDate(snapshot.checkedAt).startsWith(String(currentYear)) && snapshot.entries.length > 0);
       if (hadCurrentRankings && entries.length === 0) {
         throw new Error(`Empty current rankings for ${swimmer.id}; existing data will not be replaced.`);
       }
       if (entries.length > 0) {
         const ageGroup = `Men ${swimmer.rankingGroups.at(-1)}`;
         newSnapshots.push({
-          id: `${now.slice(0, 10)}-${swimmer.id}`,
+          id: `${brisbaneDate(now)}-${swimmer.id}`,
           swimmerId: swimmer.id,
           checkedAt: now,
           ageGroup,
@@ -403,8 +408,8 @@ export async function updateRankings({
       }
     }
 
-    const latestDate = now.slice(0, 10);
-    const retainedSnapshots = existing.snapshots.filter((snapshot) => !snapshot.id.startsWith(latestDate));
+    const latestDate = brisbaneDate(now);
+    const retainedSnapshots = existing.snapshots.filter((snapshot) => brisbaneDate(snapshot.checkedAt) !== latestDate);
 
     const updated = {
       ...existing,

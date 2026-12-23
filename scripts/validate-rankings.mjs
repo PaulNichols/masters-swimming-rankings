@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { validateHistory } from './update-rankings.mjs';
+import { brisbaneDate, validateHistory } from './update-rankings.mjs';
 
 export function validateSiteData(updated, baseline) {
     for (const key of ['swimmers', 'competitions', 'enduranceResults', 'endurancePrograms', 'snapshots', 'achievements']) {
@@ -10,7 +10,7 @@ export function validateSiteData(updated, baseline) {
     }
     assert.ok(!Number.isNaN(Date.parse(updated.updatedAt)), 'Invalid data refresh timestamp');
     assert.deepEqual(updated.achievements, baseline.achievements, 'Static achievements must be preserved');
-    const year = new Date(updated.updatedAt).getUTCFullYear();
+    const year = Number(brisbaneDate(updated.updatedAt).slice(0, 4));
     for (const swimmer of baseline.swimmers) {
         assert.ok(updated.swimmers.some((value) => value.id === swimmer.id), `Missing swimmer ${swimmer.id}`);
     }
@@ -26,7 +26,7 @@ export function validateSiteData(updated, baseline) {
             assert.equal(programs.find((program) => program.program === 'million-metres')?.completed, total, `Incorrect total metres for ${swimmer.id}`);
         }
         assert.equal(programs.find((program) => program.program === 'target-26-26-26' && program.year === year)?.completed, current, `Incorrect current-year metres for ${swimmer.id}`);
-        const hadRankings = baseline.snapshots.some((snapshot) => snapshot.swimmerId === swimmer.id && snapshot.checkedAt.startsWith(String(year)) && snapshot.entries.length > 0);
+        const hadRankings = baseline.snapshots.some((snapshot) => snapshot.swimmerId === swimmer.id && brisbaneDate(snapshot.checkedAt).startsWith(String(year)) && snapshot.entries.length > 0);
         if (hadRankings) {
             assert.ok(updated.snapshots.some((snapshot) => snapshot.swimmerId === swimmer.id && snapshot.checkedAt === updated.updatedAt && snapshot.entries.length > 0), `Missing refreshed rankings for ${swimmer.id}`);
         }

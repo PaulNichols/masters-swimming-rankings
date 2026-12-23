@@ -3,10 +3,15 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { updateRankings, validateHistory } from '../update-rankings.mjs';
+import { brisbaneDate, updateRankings, validateHistory } from '../update-rankings.mjs';
 import { validateSiteData } from '../validate-rankings.mjs';
 
-const year = new Date().getFullYear();
+const year = Number(brisbaneDate(Date.now()).slice(0, 4));
+
+test('the Friday morning refresh uses Brisbane dates at New Year', () => {
+    assert.equal(brisbaneDate('2026-12-31T22:00:00Z'), '2027-01-01');
+    assert.equal(brisbaneDate('2026-12-31T13:59:59Z'), '2026-12-31');
+});
 const swimmer = { id: 'example', name: 'Example Swimmer', msaName: 'EXAMPLE SWIMMER', e1000Name: 'SWIMMER , EXAMPLE', club: 'Example', rankingGroups: ['50-54'] };
 const form = '<h1>Individual Result History</h1><select name="year"></select><input name="name">';
 const cells = (values) => values.map((value) => `<td>${value}</td>`).join('');

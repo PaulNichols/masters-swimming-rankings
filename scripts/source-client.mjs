@@ -1,4 +1,5 @@
 import { chromium } from 'playwright';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 const sourceHeaders = {
     accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -26,10 +27,10 @@ export function sourceProblem(html, kind) {
     return undefined;
 }
 
-export function createSourceClient({ fetchImpl = fetch, browserLoader, log = console.warn } = {}) {
+export function createSourceClient({ fetchImpl = fetch, browserLoader, log = console.warn, delay = sleep } = {}) {
     let browser;
     let context;
-    let useBrowser = false;
+    const browserOrigins = new Set();
     const pages = new Map();
 
     async function waitForSource(page, kind) {
@@ -46,9 +47,7 @@ export function createSourceClient({ fetchImpl = fetch, browserLoader, log = con
                         && document.querySelector('input[name="name"]') !== null;
             }, kind, { timeout: browserTimeout });
         } catch (error) {
-            const title = await page.title();
-            const preview = (await page.locator('body').innerText()).replace(/\s+/g, ' ').slice(0, 250);
-            throw new Error(`Expected ${kind} page was not ready. Title: ${title}. Page: ${preview}`, { cause: error });
+            throw new Error(`Expected ${kind} page was not ready within ${browserTimeout} ms.`, { cause: error });
         }
     }
 
@@ -83,39 +82,56 @@ export function createSourceClient({ fetchImpl = fetch, browserLoader, log = con
 
     return {
         async read(url, options) {
-            if (!useBrowser) {
+            const { origin, pathname } = new URL(url);
+            const source = origin + pathname;
+            if (!browserOrigins.has(origin)) {
                 let reason;
-                try {
-                    const response = await fetchImpl(url, {
-                        headers: options.body
-                            ? { ...sourceHeaders, 'content-type': 'application/x-www-form-urlencoded' }
-                            : sourceHeaders,
-                        ...(options.body ? { method: 'POST', body: new URLSearchParams(options.body) } : {}),
-                        signal: AbortSignal.timeout(15_000),
-                    });
-                    const html = await response.text();
-                    reason = response.ok ? sourceProblem(html, options.kind) : `HTTP ${response.status}`;
-                    if (!reason) {
-                        return html;
+                // Both the GETs and the E1000 form POST are read-only searches.
+                for (let attempt = 0; attempt < 3; attempt++) {
+                    let response;
+                    try {
+                        response = await fetchImpl(url, {
+                            headers: options.body
+                                ? { ...sourceHeaders, 'content-type': 'application/x-www-form-urlencoded' }
+                                : sourceHeaders,
+                            ...(options.body ? { method: 'POST', body: new URLSearchParams(options.body) } : {}),
+                            signal: AbortSignal.timeout(15_000),
+                        });
+                        const html = await response.text();
+                        reason = response.ok ? sourceProblem(html, options.kind) : `HTTP ${response.status}`;
+                        if (!reason) return html;
+                        if (![408, 429, 500, 502, 503, 504].includes(response.status)) break;
+                    } catch {
+                        reason = 'Network error';
                     }
-                } catch (error) {
-                    reason = error.message;
+                    const retryAfter = response?.headers.get('retry-after');
+                    const requested = /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now();
+                    const wait = Math.max(attempt === 0 ? 5000 : 20000, requested || 0);
+                    if (wait > 120000 || attempt === 2) {
+                        throw new Error(`${reason} at ${source}. Refresh stopped to preserve existing rankings.`);
+                    }
+                    log(`${reason} at ${source}. Retrying after ${wait} ms.`);
+                    await delay(wait);
                 }
-                log(`${reason}: ${url}. Switching to browser refresh.`);
-                useBrowser = true;
+                log(`${reason}: ${source}. Switching to browser refresh.`);
+                browserOrigins.add(origin);
             }
 
-            let html;
-            try {
-                html = await (browserLoader ?? loadInBrowser)(url, options);
-            } catch (error) {
-                throw new Error(`Browser refresh failed for ${url}; existing data will not be replaced. ${error.message}`, { cause: error });
+            // Let the site's own JavaScript finish. One delayed retry covers temporary outages.
+            for (let attempt = 0; ; attempt++) {
+                try {
+                    const html = await (browserLoader ?? loadInBrowser)(url, options);
+                    const problem = sourceProblem(html, options.kind);
+                    if (!problem) return html;
+                    throw new Error(problem);
+                } catch (error) {
+                    if (attempt === 1) {
+                        throw new Error(`Browser refresh failed for ${source}; existing data will not be replaced. ${error.message}`, { cause: error });
+                    }
+                    log(`Browser results unavailable for ${source}. Retrying once after 60 seconds.`);
+                    await delay(60_000);
+                }
             }
-            const problem = sourceProblem(html, options.kind);
-            if (problem) {
-                throw new Error(`${problem}: ${url}; existing data will not be replaced.`);
-            }
-            return html;
         },
         async close() {
             await browser?.close();
